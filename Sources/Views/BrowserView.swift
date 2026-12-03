@@ -166,6 +166,7 @@ struct MuseWebView: UIViewRepresentable {
                 return webView
             }
             // 代理已在 WebViewFactory 创建 WKWebView 前直接配到 dataStore 上，这里只读回确认，不二次写 webView.configuration。
+            CrashTrace.log("MuseWebView.makeUIView proxyCheck")
             let expectedStore = WKWebsiteDataStore(forIdentifier: space.dataStoreID)
             guard !expectedStore.proxyConfigurations.isEmpty else {
                 webView.loadHTMLString(

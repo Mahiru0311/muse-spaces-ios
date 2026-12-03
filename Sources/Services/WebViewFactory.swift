@@ -8,14 +8,21 @@ import WebKit
 enum WebViewFactory {
     @available(iOS 17.0, *)
     static func makeWebView(for space: Space) -> WKWebView {
+        CrashTrace.log("WebViewFactory.makeWebView store")
         let dataStore = WKWebsiteDataStore(forIdentifier: space.dataStoreID)
-        if let configs = try? ProxyManager.proxyConfigurations(for: space.proxy) {
+        if dataStore.proxyConfigurations.isEmpty,
+           let configs = try? ProxyManager.proxyConfigurations(for: space.proxy) {
+            CrashTrace.log("WebViewFactory.makeWebView proxyAssign")
             dataStore.proxyConfigurations = configs
         }
+        CrashTrace.log("WebViewFactory.makeWebView config")
         let config = WKWebViewConfiguration()
         config.websiteDataStore = dataStore
         config.defaultWebpagePreferences.allowsContentJavaScript = true
-        config.defaultWebpagePreferences.isLockdownModeEnabled = space.lockdownMode
+        if space.lockdownMode {
+            CrashTrace.log("WebViewFactory.makeWebView lockdown")
+            config.defaultWebpagePreferences.isLockdownModeEnabled = true
+        }
         // 注意：不要在这里给每个 WebView 一个新的 WKProcessPool
         // （v0.3.15 试过，翻车了）：新 processPool 会让 WebKit
         // 换一个数据仓库实例，apply() 配的 proxyConfigurations
@@ -28,9 +35,13 @@ enum WebViewFactory {
         // （见 BrowserView，v0.3.16）。
         // No shared process pool across Spaces: default pool is per-config
         // when the data store differs; do not set a shared pool here.
+        CrashTrace.log("WebViewFactory.makeWebView scripts")
         addPrivacyScripts(to: config, fingerprint: space.fingerprint, seed: space.canvasFarbling ? space.identitySeed : 0)
+        CrashTrace.log("WebViewFactory.makeWebView initWKWebView")
         let webView = WKWebView(frame: .zero, configuration: config)
+        CrashTrace.log("WebViewFactory.makeWebView userAgent")
         webView.customUserAgent = space.fingerprint.userAgent
+        CrashTrace.log("WebViewFactory.makeWebView done")
         return webView
     }
 
