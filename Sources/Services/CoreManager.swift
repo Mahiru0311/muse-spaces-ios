@@ -224,6 +224,10 @@ final class CoreManager: ObservableObject {
 
     private func startCore(id: UUID, localPort: Int, node: ProxyNode) async throws {
         try ensureSetup()
+        if let testBox = testServer {
+            testServer = nil
+            closeService(testBox)
+        }
         let config: String
         do {
             config = try SingBoxConfig.build(node: node, localPort: localPort)

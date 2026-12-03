@@ -43,12 +43,16 @@ final class SpaceStore: ObservableObject {
                      fingerprint: FingerprintProfile, proxy: ProxyConfig,
                      avatarImageData: Data? = nil,
                      ai: AIProvider = .muse, homepageURL: String? = nil,
-                     setupConfirmed: Bool = true) {
+                     setupConfirmed: Bool = true,
+                     lockdownMode: Bool = false,
+                     canvasFarbling: Bool = false) {
         let space = Space(name: name, colorHex: colorHex, emoji: emoji,
                           fingerprint: fingerprint, proxy: proxy,
                           avatarImageData: avatarImageData,
                           ai: ai, homepageURL: homepageURL,
-                          setupConfirmed: setupConfirmed)
+                          setupConfirmed: setupConfirmed,
+                          lockdownMode: lockdownMode,
+                          canvasFarbling: canvasFarbling)
         spaces.append(space)
         activeSpaceID = space.id
         save()

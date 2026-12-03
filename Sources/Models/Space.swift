@@ -138,7 +138,7 @@ struct Space: Identifiable, Codable, Equatable {
     }
 
     /// 完整创建：空间数据仓库和网络配置在创建时确定。
-    init(name: String, colorHex: String, emoji: String, fingerprint: FingerprintProfile, proxy: ProxyConfig, avatarImageData: Data? = nil, ai: AIProvider = .muse, homepageURL: String? = nil, setupConfirmed: Bool = true) {
+    init(name: String, colorHex: String, emoji: String, fingerprint: FingerprintProfile, proxy: ProxyConfig, avatarImageData: Data? = nil, ai: AIProvider = .muse, homepageURL: String? = nil, setupConfirmed: Bool = true, lockdownMode: Bool = false, canvasFarbling: Bool = false) {
         let id = UUID()
         self.id = id
         self.dataStoreID = id
@@ -158,6 +158,8 @@ struct Space: Identifiable, Codable, Equatable {
         // 建空间时选了节点，代理就是开的；没选就是关的。
         self.proxyEnabled = proxy.kind != .none
         self.setupConfirmed = setupConfirmed
+        self.lockdownMode = lockdownMode
+        self.canvasFarbling = canvasFarbling
     }
 }
 

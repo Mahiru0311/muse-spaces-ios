@@ -213,20 +213,7 @@ struct MuseWebView: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: WKWebView, context: Context) {
-        // 网页内容要从悬浮顶栏下面开始（v0.3.16）：
-        // 仅有头像悬浮在网页上；页面内容从系统状态栏下方开始，WebView 又是
-        // ignoresSafeArea 全屏的，页面顶部就从屏幕最顶上开始算，
-        // Muse 的头像、标题会被状态栏和地址栏盖住（2026-12-03 真机：
-        // 登录成功之后头像跑到状态栏里去了）。
-        // 修法：给 scrollView 一个顶部内边距，让页面内容从顶栏下面
-        // 开始；内容往上滚的时候还是会滑到玻璃条下面，
-        // 玻璃浮在内容上这个效果不变。
-        // 页面顶部只预留状态栏和头像的安全空间，不额外占用地址栏高度。
-        let topInset = uiView.safeAreaInsets.top + 12
-        if uiView.scrollView.contentInset.top != topInset {
-            uiView.scrollView.contentInset.top = topInset
-            uiView.scrollView.verticalScrollIndicatorInsets.top = topInset
-        }
+        // 全屏模式：不额外叠加顶部 contentInset，交由页面自身与系统安全区铺满全屏。
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKUIDelegate {

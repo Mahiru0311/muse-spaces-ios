@@ -30,6 +30,7 @@ struct ContentView: View {
             if let space = store.activeSpace {
                 BrowserView(space: space, browserState: browserState,
                             onSettings: { showSettings = true })
+                    .id(space.id)
             } else {
                 // 一个空间都没有：左上角设置按钮 + 中间新建空间，
                 // 新用户进来不能什么按钮都没有。
@@ -69,8 +70,8 @@ struct ContentView: View {
                                 Button {
                                     menuOpen = true
                                 } label: {
-                                    SpaceAvatarView(space: space, size: 36)
-                                        .frame(width: 44, height: 44)
+                                    SpaceAvatarView(space: space, size: 32)
+                                        .frame(width: 40, height: 40)
                                 }
                                 .liquidGlassCircle()
                                 .glassEffectID("spaceHub", in: glassNamespace)
@@ -90,7 +91,7 @@ struct ContentView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .trailing)
                 .padding(.trailing, 12)
-                .padding(.top, 8)
+                .padding(.top, 4)
             }
         }
         // 菜单和设置都要用 browserState（切换代理后刷新网页），

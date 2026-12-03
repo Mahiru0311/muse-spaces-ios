@@ -358,7 +358,8 @@ struct CreateSpaceView: View {
     private func importAvatar(from item: PhotosPickerItem?) async {
         guard let item,
               let data = try? await item.loadTransferable(type: Data.self),
-              let image = UIImage(data: data) else { return }
+              let image = UIImage(data: data),
+              image.size.width > 0, image.size.height > 0 else { return }
         let target = CGSize(width: 256, height: 256)
         let scale = max(target.width / image.size.width, target.height / image.size.height)
         let size = CGSize(width: image.size.width * scale, height: image.size.height * scale)
@@ -499,12 +500,9 @@ struct CreateSpaceView: View {
                               fingerprint: fingerprint, proxy: proxy,
                               avatarImageData: avatarImageData,
                               ai: ai, homepageURL: ai == .custom ? customURL : nil,
-                              setupConfirmed: true)
-            if var created = store.activeSpace {
-                created.lockdownMode = lockdownMode
-                created.canvasFarbling = canvasFarbling
-                store.updateSpace(created)
-            }
+                              setupConfirmed: true,
+                              lockdownMode: lockdownMode,
+                              canvasFarbling: canvasFarbling)
         }
         dismiss()
     }
