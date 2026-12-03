@@ -173,7 +173,7 @@ private struct HoneycombScrollView: UIViewRepresentable {
                     ovalIn: CGRect(x: 0, y: 0, width: itemSize, height: itemSize)
                 ).cgPath
                 container.layer.shouldRasterize = true
-                container.layer.rasterizationScale = UIScreen.main.scale
+                container.layer.rasterizationScale = container.traitCollection.displayScale > 0 ? container.traitCollection.displayScale : 3.0
                 container.isUserInteractionEnabled = false
 
                 // 内层图片：裁成圆形 + 一圈淡淡的光边（像镜片）。

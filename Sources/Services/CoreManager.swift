@@ -185,7 +185,7 @@ final class CoreManager: ObservableObject {
     /// 注意：basePath 现在只是放配置快照（configuration.json）的地方，
     /// 不再放 command.sock——我们不调 Start()，从来不绑 socket，
     /// 所以路径长短无所谓，回到原来最常规的位置就行。
-    func ensureSetup() throws {
+    func ensureSetup() async throws {
         guard !setupDone else { return }
         let fm = FileManager.default
         guard let appSupport = fm.urls(for: .applicationSupportDirectory, in: .userDomainMask).first else {
@@ -203,17 +203,27 @@ final class CoreManager: ObservableObject {
         }
 
         workingPath = working
-        let options = LibboxSetupOptions()
-        options.basePath = base.path
-        options.workingPath = working.path
-        options.tempPath = temp.path
+        let basePath = base.path
+        let workPath = working.path
+        let tempPath = temp.path
         let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0.1"
-        options.appVersion = version
-        options.appMarketingVersion = version
-        var error: NSError?
-        LibboxSetup(options, &error)
-        if let error { throw CoreError.setupFailed(error.localizedDescription) }
+        CrashTrace.log("CoreManager.ensureSetup start")
+        let setupErrMsg: String? = await Task.detached {
+            Self.coreQueue.sync {
+                let options = LibboxSetupOptions()
+                options.basePath = basePath
+                options.workingPath = workPath
+                options.tempPath = tempPath
+                options.appVersion = version
+                options.appMarketingVersion = version
+                var error: NSError?
+                LibboxSetup(options, &error)
+                return error?.localizedDescription
+            }
+        }.value
+        if let setupErrMsg { throw CoreError.setupFailed(setupErrMsg) }
         setupDone = true
+        CrashTrace.log("CoreManager.ensureSetup done")
     }
 
     /// 给一个空间启动（或重载）内核。已经启动的就重载配置——
@@ -223,10 +233,11 @@ final class CoreManager: ObservableObject {
     }
 
     private func startCore(id: UUID, localPort: Int, node: ProxyNode) async throws {
-        try ensureSetup()
+        try await ensureSetup()
         if let testBox = testServer {
             testServer = nil
             closeService(testBox)
+            await awaitPendingCloses()
         }
         let config: String
         do {
@@ -239,18 +250,18 @@ final class CoreManager: ObservableObject {
             // 旧服务还拿着 cache-space.db 的锁时建新服务，新服务一起
             // 就撞上，10 秒后报 initialize cache-file 超时。
             await awaitPendingCloses()
-            let platform = CorePlatformInterface()
-            var error: NSError?
-            guard let server = LibboxNewCommandServer(platform, platform, &error) else {
-                throw CoreError.createFailed(error?.localizedDescription ?? "LibboxNewCommandServer 返回空")
-            }
-            // 注意：这里故意不调 server.start()。Start() 只给外部控制用的
-            // gRPC 服务绑 command.sock——我们从不用它，而 iOS 沙盒两次
-            // 拦下这个 bind（先是路径超长，后是容器根目录不许 bind）。
-            // startOrReloadService 不需要那个 listener，直接就能起服务。
-            // 平台对象要和服务一起装进盒子留着：网络监听的回调里
-            // [weak self] 抓的是它，服务活着它就不能提前没了。
-            spaceServer = ServerBox(server, platform: platform)
+            CrashTrace.log("CoreManager.startCore new spaceServer")
+            let created: Result<ServerBox, CoreError> = await Task.detached {
+                Self.coreQueue.sync {
+                    let platform = CorePlatformInterface()
+                    var error: NSError?
+                    guard let server = LibboxNewCommandServer(platform, platform, &error) else {
+                        return .failure(CoreError.createFailed(error?.localizedDescription ?? "LibboxNewCommandServer 返回空"))
+                    }
+                    return .success(ServerBox(server, platform: platform))
+                }
+            }.value
+            spaceServer = try created.get()
         }
         do {
             try await reloadService(spaceServer!, config: config, cacheFile: "cache-space.db")
@@ -344,7 +355,7 @@ final class CoreManager: ObservableObject {
         guard let tcpMs = await SpeedTester.tcpLatency(host: node.host, port: node.port, timeout: 3) else {
             return (nil, "连不上节点服务器")
         }
-        do { try ensureSetup() } catch {
+        do { try await ensureSetup() } catch {
             return (nil, (error as? CoreError)?.errorDescription ?? error.localizedDescription)
         }
         let config: String
@@ -358,14 +369,23 @@ final class CoreManager: ObservableObject {
         if testServer == nil {
             // 同 startCore：建新服务之前，先等前面发出去的关都关完。
             await awaitPendingCloses()
-            let platform = CorePlatformInterface()
-            var error: NSError?
-            guard let server = LibboxNewCommandServer(platform, platform, &error) else {
-                return (nil, "内核创建失败：\(error?.localizedDescription ?? "")")
+            CrashTrace.log("CoreManager.runTestNode new testServer")
+            let created: Result<ServerBox, CoreError> = await Task.detached {
+                Self.coreQueue.sync {
+                    let platform = CorePlatformInterface()
+                    var error: NSError?
+                    guard let server = LibboxNewCommandServer(platform, platform, &error) else {
+                        return .failure(CoreError.createFailed(error?.localizedDescription ?? ""))
+                    }
+                    return .success(ServerBox(server, platform: platform))
+                }
+            }.value
+            switch created {
+            case .success(let box):
+                testServer = box
+            case .failure(let err):
+                return (nil, err.errorDescription ?? "内核创建失败")
             }
-            // 同上：不调 server.start()，不绑 command.sock。
-            // 平台对象和服务一起装进盒子留着（见 startCore）。
-            testServer = ServerBox(server, platform: platform)
         }
         do {
             try await reloadService(testServer!, config: config, cacheFile: "cache-test.db")

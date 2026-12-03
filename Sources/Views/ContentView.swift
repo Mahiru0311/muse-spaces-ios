@@ -74,7 +74,7 @@ struct ContentView: View {
                                         .frame(width: 40, height: 40)
                                 }
                                 .liquidGlassCircle()
-                                .glassEffectID("spaceHub", in: glassNamespace)
+                                .glassEffectID("spaceHub-\(space.id.uuidString)", in: glassNamespace)
                                 .accessibilityLabel("当前空间：\(space.name)，打开空间菜单")
                             } else {
                                 SpaceMenuView(
@@ -83,7 +83,7 @@ struct ContentView: View {
                                     onCreateSpace: { menuOpen = false; showCreateSpace = true },
                                     onEditSpace: { menuOpen = false; editingSpace = store.activeSpace }
                                 )
-                                .glassEffectID("spaceHub", in: glassNamespace)
+                                .glassEffectID("spaceHub-\(space.id.uuidString)", in: glassNamespace)
                             }
                         }
                     }

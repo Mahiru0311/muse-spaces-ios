@@ -82,17 +82,20 @@ struct BrowserView: View {
         .task(id: proxySignature) {
             proxyReady = false
             loadError = nil
+            CrashTrace.log("BrowserView.task start id=\(space.id.uuidString)")
             do {
-                // 协议节点：先起这个空间的进程内内核（本地监听），
-                // 再把代理配到数据仓库上。内核起不来就离线。
                 if space.proxy.kind == .local,
                    let subID = UUID(uuidString: space.proxy.subscriptionID ?? ""),
                    let label = space.proxy.nodeLabel,
                    let node = subscriptionStore.node(subscriptionID: subID, label: label) {
+                    CrashTrace.log("BrowserView.task startCore")
                     try await CoreManager.shared.startCore(for: space, node: node)
+                    CrashTrace.log("BrowserView.task startCore ok")
                 }
                 let store = WKWebsiteDataStore(forIdentifier: space.dataStoreID)
+                CrashTrace.log("BrowserView.task ProxyManager.apply")
                 try await ProxyManager.apply(space: space, to: store)
+                CrashTrace.log("BrowserView.task proxyReady=true")
                 proxyReady = true
             } catch {
                 // 失败要写原因：内核哪一步失败、节点为什么不通，
@@ -153,44 +156,18 @@ struct MuseWebView: UIViewRepresentable {
 
     func makeUIView(context: Context) -> WKWebView {
         if #available(iOS 17.0, *) {
+            CrashTrace.log("MuseWebView.makeUIView start")
             let webView = WebViewFactory.makeWebView(for: space)
-            // 绑定检查必须是运行时 guard，不能是 assert（v0.3.14）：
-            // assert 在 Release 里会被编译掉，正式版等于没有检查。
-            // 绑定错了意味着这个 WebView 拿到的不是这个空间自己的
-            // 数据仓库——cookie 会串空间、代理也可能不对，
-            // 悄悄加载等于悄悄直连 / 悄悄串号。所以绑定一错就
-            // 拒绝加载首页，改成显示一张本地错误页，让用户回设置
-            // 重新进入这个空间。绝不加载真正的网页。
+            CrashTrace.log("MuseWebView.makeUIView created")
             guard WebViewFactory.verifyBinding(webView, expected: space.dataStoreID) else {
                 webView.loadHTMLString(
                     "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body style=\"font-family:-apple-system, sans-serif; padding:40px 24px; color:#111;\"><h2>空间数据绑定失败</h2><p>浏览器没有拿到这个空间自己的数据仓库，为了安全没有加载网页。请回设置里重新进入这个空间。</p></body></html>",
                     baseURL: nil)
                 return webView
             }
-            // 代理真的配上了吗（v0.3.15，第二道防线）：
-            // 读回这个 WebView 用的数据仓库上的 proxyConfigurations，
-            // 空的就说明代理没配上——这时候加载首页会直接走真实 IP
-            // （2026-12-03 真机：代理开关开着、日本节点，IP 还是
-            // 中国移动，就是这么漏的）。宁可显示错误页，也绝不直连。
-            // 注意：读回来的只是“配没配上”，配上了也不保证 WebKit
-            // 一定走它（连接池复用那个 bug），所以还要靠上面那个
-            // 新 processPool（WebViewFactory）逼它用新连接池。
-            // v0.3.16 修正：上面那句是错的——新 processPool 反而让
-            // WebKit 换了一个数据仓库实例，apply() 配的代理配不到
-            // 这个 WebView 用的实例上，读回来是空的，浏览器直接
-            // 显示“代理没有配上”（2026-12-03 真机，v0.3.15 翻车）。
-            // 所以 processPool 改回默认（见 WebViewFactory），
-            // 这里直接对这个 WebView 真正用的数据仓库再配一次代理：
-            // forIdentifier: 拿到的实例和 WebView 用的实例可能不是
-            // 同一个，只在 apply() 里配可能配不到；直接配到
-            // webView.configuration.websiteDataStore 上，
-            // 保证这个 WebView 一定有代理。apply() 还是负责健康检查
-            // （先测通再建 WebView），这里只补配，不重复做检查。
-            if let configs = try? ProxyManager.proxyConfigurations(for: space.proxy) {
-                webView.configuration.websiteDataStore.proxyConfigurations = configs
-            }
-            // 再读回确认；还是空的就拒绝加载（绝不直连）。
-            guard !webView.configuration.websiteDataStore.proxyConfigurations.isEmpty else {
+            // 代理已在 WebViewFactory 创建 WKWebView 前直接配到 dataStore 上，这里只读回确认，不二次写 webView.configuration。
+            let expectedStore = WKWebsiteDataStore(forIdentifier: space.dataStoreID)
+            guard !expectedStore.proxyConfigurations.isEmpty else {
                 webView.loadHTMLString(
                     "<html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"></head><body style=\"font-family:-apple-system, sans-serif; padding:40px 24px; color:#111;\"><h2>代理没有配上</h2><p>这个空间的代理没有配到浏览器上，为了安全没有加载网页。请回设置里重新进入这个空间，或者换一个节点再试。</p></body></html>",
                     baseURL: nil)
@@ -200,7 +177,8 @@ struct MuseWebView: UIViewRepresentable {
             webView.uiDelegate = context.coordinator
             context.coordinator.attach(to: webView)
             // BrowserState 是 @MainActor，makeUIView 不是，用 Task 包一下。
-            Task { @MainActor in state.webView = webView }
+            CrashTrace.log("BrowserView.makeUIView load \(space.ai.rawValue)")
+            state.webView = webView
             // 新 WebView 从这个空间自己的 AI 首页打开（Muse 就是 muse.ai，
             // ChatGPT 就是 chatgpt.com，自定义就是用户填的网址）。
             var initialReq = URLRequest(url: URL(string: space.homepageURL) ?? URL(string: "https://muse.ai/")!)
@@ -262,7 +240,7 @@ struct MuseWebView: UIViewRepresentable {
             }
             if navigationAction.request.value(forHTTPHeaderField: "Accept-Language") != "en-US,en;q=0.9",
                lastAlignedURL != url,
-               navigationAction.navigationType == .linkActivated || navigationAction.navigationType == .other,
+               navigationAction.navigationType == .linkActivated,
                navigationAction.request.httpMethod == "GET" {
                 lastAlignedURL = url
                 var aligned = navigationAction.request

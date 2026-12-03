@@ -33,7 +33,6 @@ struct CreateSpaceView: View {
     @State private var fingerprint: FingerprintProfile?
     @State private var selectedSubscriptionID: UUID?
     @State private var selectedNodeID: UUID?
-    @State private var useNoProxy = true
     /// 每个订阅默认是收起的，点开才看节点——订阅多的时候不用一直往下滑。
     @State private var expandedSubscriptionIDs: Set<UUID> = []
     @State private var avatarImageData: Data?
@@ -206,7 +205,6 @@ struct CreateSpaceView: View {
                                     let regionSupported = AIRegionPolicy.isSupported(countryCode: node.country)
                                     Button {
                                         guard regionSupported else { return }
-                                        useNoProxy = false
                                         selectedSubscriptionID = sub.id
                                         selectedNodeID = node.id
                                         if !isEdit, let matched = ProxyRegion.from(countryCode: node.country) {
@@ -371,7 +369,7 @@ struct CreateSpaceView: View {
     }
 
     private func generateFingerprint(for targetRegion: ProxyRegion) {
-        let size = UIScreen.main.bounds.size
+        let size = (UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first?.screen.bounds.size) ?? CGSize(width: 393, height: 852)
         fingerprint = FingerprintProfile.random(
             region: targetRegion,
             screenSize: (width: Int(size.width), height: Int(size.height)))
@@ -394,18 +392,14 @@ struct CreateSpaceView: View {
         canvasFarbling = existing.canvasFarbling
         if let subID = UUID(uuidString: existing.proxy.subscriptionID ?? ""),
            let label = existing.proxy.nodeLabel,
-           subscriptionStore.node(subscriptionID: subID, label: label) != nil {
-            useNoProxy = false
+           let matchedNode = subscriptionStore.node(subscriptionID: subID, label: label) {
             selectedSubscriptionID = subID
-            selectedNodeID = subscriptionStore.node(subscriptionID: subID, label: label)?.id
-        } else if existing.proxy.kind == .none {
-            useNoProxy = true
+            selectedNodeID = matchedNode.id
         }
     }
 
     private func selectedProxy() -> ProxyConfig {
-        guard !useNoProxy,
-              let subID = selectedSubscriptionID,
+        guard let subID = selectedSubscriptionID,
               let nodeID = selectedNodeID,
               let node = subscriptionStore.subscription(id: subID)?.nodes.first(where: { $0.id == nodeID }) else {
             return .none
@@ -493,16 +487,29 @@ struct CreateSpaceView: View {
             // 还不报错（v0.3.12 真机）。一条路就够了。
         } else {
             guard let fingerprint else { return }
-            // 新建的空间还没设置好：进了浏览器、登了账号、点了右上角的“保存”，
-            // 才算真正建好。在那之前，空间列表里它是“未完成设置”。
-            store.createSpace(name: name.trimmingCharacters(in: .whitespaces),
-                              emoji: emoji,
-                              fingerprint: fingerprint, proxy: proxy,
-                              avatarImageData: avatarImageData,
-                              ai: ai, homepageURL: ai == .custom ? customURL : nil,
-                              setupConfirmed: true,
-                              lockdownMode: lockdownMode,
-                              canvasFarbling: canvasFarbling)
+            CrashTrace.log("CreateSpace.performSave new space")
+            let spaceName = name.trimmingCharacters(in: .whitespaces)
+            let spaceEmoji = emoji
+            let spaceAvatar = avatarImageData
+            let spaceAI = ai
+            let spaceURL = ai == .custom ? customURL : nil
+            let spaceLockdown = lockdownMode
+            let spaceFarbling = canvasFarbling
+            let spaceStore = store
+            dismiss()
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 80_000_000)
+                CrashTrace.log("CreateSpace.createSpace committing")
+                spaceStore.createSpace(name: spaceName,
+                                       emoji: spaceEmoji,
+                                       fingerprint: fingerprint, proxy: proxy,
+                                       avatarImageData: spaceAvatar,
+                                       ai: spaceAI, homepageURL: spaceURL,
+                                       setupConfirmed: true,
+                                       lockdownMode: spaceLockdown,
+                                       canvasFarbling: spaceFarbling)
+            }
+            return
         }
         dismiss()
     }

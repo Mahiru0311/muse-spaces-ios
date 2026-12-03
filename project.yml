@@ -37,6 +37,8 @@ targets:
       path: Sources/App/Info.plist
       properties:
         UILaunchStoryboardName: ""
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
         UIUserInterfaceStyle: Automatic
         # 浏览器必须能打开用户输入的 http:// 网址——iOS 的 ATS
         # （App Transport Security）默认会拦掉所有明文 http 请求，

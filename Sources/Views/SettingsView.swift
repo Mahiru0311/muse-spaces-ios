@@ -54,7 +54,7 @@ struct SettingsView: View {
                 // 关于
                 Section("关于") {
                     Button("致谢与参考项目") { showCredits = true }
-                    Text("Muse Spaces v0.4.0")
+                    Text("Muse Spaces v0.4.5")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
             }

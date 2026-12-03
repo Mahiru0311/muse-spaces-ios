@@ -8,8 +8,12 @@ import WebKit
 enum WebViewFactory {
     @available(iOS 17.0, *)
     static func makeWebView(for space: Space) -> WKWebView {
+        let dataStore = WKWebsiteDataStore(forIdentifier: space.dataStoreID)
+        if let configs = try? ProxyManager.proxyConfigurations(for: space.proxy) {
+            dataStore.proxyConfigurations = configs
+        }
         let config = WKWebViewConfiguration()
-        config.websiteDataStore = WKWebsiteDataStore(forIdentifier: space.dataStoreID)
+        config.websiteDataStore = dataStore
         config.defaultWebpagePreferences.allowsContentJavaScript = true
         config.defaultWebpagePreferences.isLockdownModeEnabled = space.lockdownMode
         // 注意：不要在这里给每个 WebView 一个新的 WKProcessPool
