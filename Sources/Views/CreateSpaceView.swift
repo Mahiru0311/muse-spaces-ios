@@ -505,6 +505,7 @@ struct CreateSpaceView: View {
             CrashTrace.log("CreateSpace.performSave open onboarding sheet")
             let draft = Space(
                 name: name.trimmingCharacters(in: .whitespaces),
+                colorHex: "#5B8DEF",
                 emoji: emoji,
                 fingerprint: fingerprint,
                 proxy: proxy,
