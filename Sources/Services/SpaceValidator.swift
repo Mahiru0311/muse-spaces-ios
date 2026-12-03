@@ -69,7 +69,7 @@ enum SpaceValidator {
         // 可能撞上正在重载的监听口或走了别的节点（v0.3.12）。
         // 注意：这里调的是 runTestNode（不加锁的本体），别调 testNode，
         // testNode 自己也会加锁，锁里再锁会死锁。
-        let (connectResult, exitCountry, homepageFailure): ((ms: Int?, error: String?), String?, String?) =
+        let (connectResult, purityReport, homepageFailure): ((ms: Int?, error: String?), ProxyManager.IPPurityReport?, String?) =
             await CoreManager.shared.withTestService {
                 // 2. 节点连通：协议节点走内核 + 完整链路（测速那条路）；
                 //    直连节点只测 TCP 能不能连上。
@@ -83,15 +83,15 @@ enum SpaceValidator {
                 guard connect.ms != nil else { return (connect, nil, nil) }
                 var checkProxy = proxy
                 if proxy.kind == .local { checkProxy.localPort = CoreManager.testPort }
-                // 3. 真实出口 IP 地区核验：防止机场标错地区或实际出口落在 CN/HK/MO/RU 等受限地区。
-                let exitLoc = await ProxyManager.verifyExitInfo(proxy: checkProxy).country
-                if let exitLoc, !AIRegionPolicy.isSupported(countryCode: exitLoc) {
-                    return (connect, exitLoc, nil)
+                // 3. 多源聚合 IP 纯净度与归属地核验：防止落入 CN/HK/MO/RU 或代理数据库漂移。
+                let purity = await ProxyManager.checkIPPurity(proxy: checkProxy)
+                if !purity.isAllowed {
+                    return (connect, purity, nil)
                 }
                 // 4. AI 首页可达：走这个节点。
                 let failure = await ProxyManager.healthCheckFailure(proxy: checkProxy,
                                                                     urlString: homepageURL)
-                return (connect, exitLoc, failure)
+                return (connect, purity, failure)
             }
         guard let ms = connectResult.ms else {
             checks.append(Check(title: "节点连通",
@@ -99,17 +99,17 @@ enum SpaceValidator {
             return checks
         }
         checks.append(Check(title: "节点连通", state: .ok("\(ms) ms")))
-        if let exitCountry {
-            if let blocked = AIRegionPolicy.blockedReason(for: exitCountry) {
-                checks.append(Check(title: "出口地区核验", state: .failed(blocked)))
+        if let purityReport {
+            if let blocked = purityReport.blockedReason {
+                checks.append(Check(title: "多源 IP 纯净度", state: .failed(blocked)))
                 return checks
             }
-            if !fingerprint.isCoherent(with: exitCountry) {
-                checks.append(Check(title: "出口地区核验",
+            if let exitCountry = purityReport.countryCode, !fingerprint.isCoherent(with: exitCountry) {
+                checks.append(Check(title: "多源 IP 纯净度",
                                     state: .failed("实际出口地区为 \(exitCountry)，与指纹时区 \(fingerprint.timeZoneID) 不一致")))
                 return checks
             }
-            checks.append(Check(title: "出口地区核验", state: .ok(exitCountry)))
+            checks.append(Check(title: "多源 IP 纯净度", state: .ok(purityReport.summaryText)))
         }
         if let failure = homepageFailure {
             checks.append(Check(title: "AI 首页可达", state: .failed(failure)))

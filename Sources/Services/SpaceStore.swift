@@ -58,6 +58,29 @@ final class SpaceStore: ObservableObject {
         save()
     }
 
+
+    /// 提交引导登录完成后确认保存的新空间（已包含登录 Cookie 的独立数据仓库）。
+    func commitSpace(_ space: Space) {
+        var finalized = space
+        finalized.setupConfirmed = true
+        finalized.lastUsedAt = Date()
+        if let i = spaces.firstIndex(where: { $0.id == finalized.id }) {
+            spaces[i] = finalized
+        } else {
+            spaces.append(finalized)
+        }
+        activeSpaceID = finalized.id
+        save()
+    }
+
+    static func discardDraftDataStore(id: UUID) async {
+        let store = WKWebsiteDataStore(forIdentifier: id)
+        await withCheckedContinuation { (cont: CheckedContinuation<Void, Never>) in
+            store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(),
+                             modifiedSince: Date.distantPast) { cont.resume() }
+        }
+    }
+
     /// 编辑空间：改名字、头像、代理。指纹不参与编辑——
     /// 指纹创建时定死，改了等于换了一个人，会被关联。
     func updateSpace(_ space: Space) {

@@ -232,6 +232,223 @@ enum ProxyManager {
     }
 
     /// 把 URLSession 的错误翻译成人话：超时就是超时，拒连就是拒连。
+
+    struct IPSourceFinding: Identifiable, Sendable {
+        let sourceName: String
+        let ip: String?
+        let countryCode: String?
+        let city: String?
+        let asnOrg: String?
+        let isProxyOrHosting: Bool
+        let isTor: Bool
+        var id: String { sourceName }
+    }
+
+    struct IPPurityReport: Sendable {
+        let exitIP: String?
+        let countryCode: String?
+        let city: String?
+        let asnOrg: String?
+        let findings: [IPSourceFinding]
+        let blockedReason: String?
+        let riskWarnings: [String]
+
+        var isAllowed: Bool { blockedReason == nil && exitIP != nil }
+
+        var summaryText: String {
+            let cc = countryCode ?? "??"
+            let ipText = exitIP ?? "未知IP"
+            if let blockedReason {
+                return "\(cc) · \(ipText) · 已拦截（\(blockedReason)）"
+            }
+            if riskWarnings.isEmpty {
+                return "\(cc) · \(ipText) · 多源纯净"
+            }
+            return "\(cc) · \(ipText) · \(riskWarnings.joined(separator: " / "))"
+        }
+    }
+
+    private static let datacenterKeywords: [String] = [
+        "amazon", "aws", "google cloud", "digitalocean", "vultr", "linode",
+        "akamai", "oracle", "microsoft", "azure", "hetzner", "ovh",
+        "alibaba", "aliyun", "tencent", "m247", "datacamp", "choopa",
+        "leaseweb", "contabo", "scaleway", "zenlayer", "psychz", "cogent",
+        "cloudflare", "hosting", "server", "vps", "cloud"
+    ]
+
+    /// 多源聚合 IP 纯净度与归属地核验（严格走空间代理，绝不直连）。
+    /// 并行查询 Cloudflare Trace / ipwho.is / ipinfo.io / FreeIPAPI，
+    /// 任意来源命中受限地区（CN/HK/MO/RU等）、Tor 或多源归属地冲突即硬拦截断开。
+    static func checkIPPurity(proxy: ProxyConfig) async -> IPPurityReport {
+        guard let configs = try? proxyConfigurations(for: proxy) else {
+            return IPPurityReport(
+                exitIP: nil, countryCode: nil, city: nil, asnOrg: nil,
+                findings: [], blockedReason: "代理未配置，已保持离线不直连", riskWarnings: []
+            )
+        }
+        let sessionConfig = URLSessionConfiguration.ephemeral
+        sessionConfig.proxyConfigurations = configs
+        sessionConfig.timeoutIntervalForRequest = 6
+        sessionConfig.timeoutIntervalForResource = 8
+        let session = URLSession(configuration: sessionConfig)
+        defer { session.invalidateAndCancel() }
+
+        let findings: [IPSourceFinding] = await withTaskGroup(of: IPSourceFinding?.self) { group in
+            group.addTask { await fetchCloudflareTrace(session: session) }
+            group.addTask { await fetchIPWhoIs(session: session) }
+            group.addTask { await fetchIPInfo(session: session) }
+            group.addTask { await fetchFreeIPAPI(session: session) }
+            var collected: [IPSourceFinding] = []
+            for await item in group {
+                if let item { collected.append(item) }
+            }
+            return collected
+        }
+
+        let valid = findings.filter { $0.ip != nil || $0.countryCode != nil }
+        guard !valid.isEmpty else {
+            return IPPurityReport(
+                exitIP: nil, countryCode: nil, city: nil, asnOrg: nil,
+                findings: findings,
+                blockedReason: "多源 IP 检测均不可达或超时，已断开不直连",
+                riskWarnings: []
+            )
+        }
+
+        // 1. 任意来源命中 Tor 节点 -> 立即断开
+        if valid.contains(where: { $0.isTor }) {
+            let primaryIP = valid.compactMap(\.ip).first
+            return IPPurityReport(
+                exitIP: primaryIP,
+                countryCode: valid.compactMap(\.countryCode).first,
+                city: valid.compactMap(\.city).first,
+                asnOrg: valid.compactMap(\.asnOrg).first,
+                findings: valid,
+                blockedReason: "检测到 Tor 匿名出口，AI 厂商高危拦截，已断开不直连",
+                riskWarnings: ["Tor 节点"]
+            )
+        }
+
+        // 2. 任意来源命中 AI 不支持地区（中国大陆/香港/澳门/俄罗斯等）-> 立即断开
+        for f in valid {
+            if let cc = f.countryCode, let reason = AIRegionPolicy.blockedReason(for: cc) {
+                return IPPurityReport(
+                    exitIP: f.ip ?? valid.compactMap(\.ip).first,
+                    countryCode: cc,
+                    city: f.city ?? valid.compactMap(\.city).first,
+                    asnOrg: f.asnOrg ?? valid.compactMap(\.asnOrg).first,
+                    findings: valid,
+                    blockedReason: "\(f.sourceName) 检测到\(reason)，已断开不直连",
+                    riskWarnings: []
+                )
+            }
+        }
+
+        // 3. 多源归属地一致性检查
+        let distinctCountries = Array(Set(valid.compactMap { $0.countryCode?.uppercased() })).sorted()
+        if distinctCountries.count > 1 {
+            return IPPurityReport(
+                exitIP: valid.compactMap(\.ip).first,
+                countryCode: distinctCountries.first,
+                city: valid.compactMap(\.city).first,
+                asnOrg: valid.compactMap(\.asnOrg).first,
+                findings: valid,
+                blockedReason: "多源 IP 归属地不一致（\(distinctCountries.joined(separator: " / "))），存在定位漂移风控风险，已断开",
+                riskWarnings: ["多源地区冲突"]
+            )
+        }
+
+        let primaryIP = valid.compactMap(\.ip).first
+        let primaryCC = distinctCountries.first
+        let primaryCity = valid.compactMap(\.city).first
+        let primaryOrg = valid.compactMap(\.asnOrg).first
+
+        var warnings: [String] = []
+        if valid.contains(where: { $0.isProxyOrHosting }) {
+            warnings.append("代理/机房标记")
+        }
+        if let org = primaryOrg?.lowercased(),
+           datacenterKeywords.contains(where: { org.contains($0) }) {
+            if !warnings.contains("代理/机房标记") {
+                warnings.append("机房 ASN")
+            }
+        }
+
+        return IPPurityReport(
+            exitIP: primaryIP,
+            countryCode: primaryCC,
+            city: primaryCity,
+            asnOrg: primaryOrg,
+            findings: valid,
+            blockedReason: nil,
+            riskWarnings: warnings
+        )
+    }
+
+    nonisolated private static func fetchCloudflareTrace(session: URLSession) async -> IPSourceFinding? {
+        guard let url = URL(string: "https://1.1.1.1/cdn-cgi/trace"),
+              let (data, resp) = try? await session.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        var ip: String?
+        var loc: String?
+        for line in text.components(separatedBy: .newlines) {
+            if line.hasPrefix("ip=") {
+                ip = String(line.dropFirst(3)).trimmingCharacters(in: .whitespacesAndNewlines)
+            } else if line.hasPrefix("loc=") {
+                loc = String(line.dropFirst(4)).trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+            }
+        }
+        return IPSourceFinding(sourceName: "Cloudflare", ip: ip, countryCode: loc,
+                               city: nil, asnOrg: nil, isProxyOrHosting: false, isTor: false)
+    }
+
+    nonisolated private static func fetchIPWhoIs(session: URLSession) async -> IPSourceFinding? {
+        guard let url = URL(string: "https://ipwho.is/"),
+              let (data, resp) = try? await session.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              (json["success"] as? Bool) != false else { return nil }
+        let ip = json["ip"] as? String
+        let cc = (json["country_code"] as? String)?.uppercased()
+        let city = json["city"] as? String
+        let conn = json["connection"] as? [String: Any]
+        let org = (conn?["org"] as? String) ?? (conn?["isp"] as? String)
+        let sec = json["security"] as? [String: Any]
+        let isTor = (sec?["tor"] as? Bool) == true
+        let isProxy = (sec?["proxy"] as? Bool) == true
+            || (sec?["vpn"] as? Bool) == true
+            || (sec?["hosting"] as? Bool) == true
+        return IPSourceFinding(sourceName: "ipwho.is", ip: ip, countryCode: cc,
+                               city: city, asnOrg: org, isProxyOrHosting: isProxy, isTor: isTor)
+    }
+
+    nonisolated private static func fetchIPInfo(session: URLSession) async -> IPSourceFinding? {
+        guard let url = URL(string: "https://ipinfo.io/json"),
+              let (data, resp) = try? await session.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let ip = json["ip"] as? String
+        let cc = (json["country"] as? String)?.uppercased()
+        let city = json["city"] as? String
+        let org = json["org"] as? String
+        return IPSourceFinding(sourceName: "ipinfo.io", ip: ip, countryCode: cc,
+                               city: city, asnOrg: org, isProxyOrHosting: false, isTor: false)
+    }
+
+    nonisolated private static func fetchFreeIPAPI(session: URLSession) async -> IPSourceFinding? {
+        guard let url = URL(string: "https://freeipapi.com/api/json"),
+              let (data, resp) = try? await session.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
+        let ip = json["ipAddress"] as? String
+        let cc = (json["countryCode"] as? String)?.uppercased()
+        let city = json["cityName"] as? String
+        let isProxy = (json["isProxy"] as? Bool) == true
+        return IPSourceFinding(sourceName: "FreeIPAPI", ip: ip, countryCode: cc,
+                               city: city, asnOrg: nil, isProxyOrHosting: isProxy, isTor: false)
+    }
+
     /// 通过空间代理查询实际出口 IP 与国家代码（用于拦截受限地区与检测出口 IP 跳变）。
     static func verifyExitInfo(proxy: ProxyConfig) async -> (country: String?, ip: String?) {
         guard let configs = try? proxyConfigurations(for: proxy),

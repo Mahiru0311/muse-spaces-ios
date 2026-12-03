@@ -92,6 +92,16 @@ struct BrowserView: View {
                     try await CoreManager.shared.startCore(for: space, node: node)
                     CrashTrace.log("BrowserView.task startCore ok")
                 }
+                CrashTrace.log("BrowserView.task IPPurityCheck")
+                let purity = await ProxyManager.checkIPPurity(proxy: space.proxy)
+                guard purity.isAllowed else {
+                    CoreManager.shared.stopCore(for: space)
+                    throw ProxyManager.ProxyError.unsupportedRegion(purity.blockedReason ?? "出口 IP 未通过安全校验，已断开")
+                }
+                if let cc = purity.countryCode, !space.fingerprint.isCoherent(with: cc) {
+                    CoreManager.shared.stopCore(for: space)
+                    throw ProxyManager.ProxyError.coherenceFailed
+                }
                 let store = WKWebsiteDataStore(forIdentifier: space.dataStoreID)
                 CrashTrace.log("BrowserView.task ProxyManager.apply")
                 try await ProxyManager.apply(space: space, to: store)

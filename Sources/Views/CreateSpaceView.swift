@@ -50,6 +50,7 @@ struct CreateSpaceView: View {
     @State private var validationChecks: [SpaceValidator.Check]? = nil
     @State private var lockdownMode = false
     @State private var canvasFarbling = false
+    @State private var onboardingSpace: Space?
 
     // 头像就用苹果自带的笑脸 emoji，简单好认；想用自己的照片就点导入。
     private let emojis = ["😀", "😄", "😁", "😊", "🙂", "😎", "🥳", "😍", "🤩", "😜", "😇", "🥰"]
@@ -299,12 +300,12 @@ struct CreateSpaceView: View {
                 }
 
                 Section {
-                    Button(validating ? "正在校验…" : (isEdit ? "保存" : "创建并进入")) { save() }
+                    Button(validating ? "正在校验…" : (isEdit ? "保存" : "保存并进入")) { save() }
                         .buttonStyle(.borderedProminent)
                         .frame(maxWidth: .infinity)
                         .disabled(!canSave || validating)
                     if !isEdit {
-                        Text("创建后先校验（指纹、节点、\(ai.label)首页），通过了直接进浏览器登录，登录完点右上角的“保存”才算建好。主界面上会多出这个头像和名字，随时切换。")
+                        Text("校验通过后将从底部弹出独立浏览器，完成多源 IP 纯净度检测后即可登录 \(ai.label)；点右上角「保存」后才会显示在主页。")
                             .font(.footnote).foregroundStyle(.secondary)
                     }
                 }
@@ -322,6 +323,20 @@ struct CreateSpaceView: View {
                 Button("取消", role: .cancel) {}
             } message: {
                 Text("这个空间现在是\(existing?.ai.label ?? "")。换成\(ai.label)，会清空这个空间的登录数据（旧账号就退出了），再打开新 AI 的首页。指纹不变。")
+            }
+            .sheet(item: $onboardingSpace) { draft in
+                OnboardingLoginView(
+                    draftSpace: draft,
+                    onSave: { finalized in
+                        store.commitSpace(finalized)
+                        onboardingSpace = nil
+                        dismiss()
+                    },
+                    onCancel: {
+                        onboardingSpace = nil
+                    }
+                )
+                .environmentObject(subscriptionStore)
             }
         }
     }
@@ -487,28 +502,20 @@ struct CreateSpaceView: View {
             // 还不报错（v0.3.12 真机）。一条路就够了。
         } else {
             guard let fingerprint else { return }
-            CrashTrace.log("CreateSpace.performSave new space")
-            let spaceName = name.trimmingCharacters(in: .whitespaces)
-            let spaceEmoji = emoji
-            let spaceAvatar = avatarImageData
-            let spaceAI = ai
-            let spaceURL = ai == .custom ? customURL : nil
-            let spaceLockdown = lockdownMode
-            let spaceFarbling = canvasFarbling
-            let spaceStore = store
-            dismiss()
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 80_000_000)
-                CrashTrace.log("CreateSpace.createSpace committing")
-                spaceStore.createSpace(name: spaceName,
-                                       emoji: spaceEmoji,
-                                       fingerprint: fingerprint, proxy: proxy,
-                                       avatarImageData: spaceAvatar,
-                                       ai: spaceAI, homepageURL: spaceURL,
-                                       setupConfirmed: true,
-                                       lockdownMode: spaceLockdown,
-                                       canvasFarbling: spaceFarbling)
-            }
+            CrashTrace.log("CreateSpace.performSave open onboarding sheet")
+            let draft = Space(
+                name: name.trimmingCharacters(in: .whitespaces),
+                emoji: emoji,
+                fingerprint: fingerprint,
+                proxy: proxy,
+                avatarImageData: avatarImageData,
+                ai: ai,
+                homepageURL: ai == .custom ? customURL : nil,
+                setupConfirmed: false,
+                lockdownMode: lockdownMode,
+                canvasFarbling: canvasFarbling
+            )
+            onboardingSpace = draft
             return
         }
         dismiss()
