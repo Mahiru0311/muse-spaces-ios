@@ -1,0 +1,51 @@
+# XcodeGen spec — run `xcodegen` on macOS before opening in Xcode.
+# Keeps the project file out of hand-editing; the .xcodeproj is generated.
+name: MuseSpaces
+options:
+  bundleIdPrefix: com.ling.musespaces
+  deploymentTarget:
+    iOS: "26.0"
+  # iOS 26 SDK is selected by the Xcode 26 toolchain, not by this floor.
+  # Muse Spaces is intentionally iOS 26+ only; the interface uses native Liquid Glass.
+targets:
+  MuseSpaces:
+    type: application
+    platform: iOS
+    sources:
+      - Sources
+    dependencies:
+      # v0.3 内核：sing-box libbox，CI 里由 scripts/build-libbox.sh
+      # 用 gomobile 编出来（Libbox.xcframework），xcodegen 之前必须先有它。
+      - framework: Libbox.xcframework
+        embed: true
+      # libbox 里 Go 的 net 包用到了系统 DNS 解析函数
+      # res_9_ninit / res_9_nsearch / res_9_nclose（libresolv），
+      # 不链它，链接时会报 Undefined symbols。SFI 的工程也链了它。
+      - sdk: libresolv.tbd
+    settings:
+      base:
+        PRODUCT_NAME: Muse Spaces
+        SWIFT_VERSION: "6.0"
+        TARGETED_DEVICE_FAMILY: "1"
+        IPHONEOS_DEPLOYMENT_TARGET: "26.0"
+        CODE_SIGN_STYLE: Manual
+        CODE_SIGN_IDENTITY: ""
+      configs:
+        Debug:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: DEBUG
+    info:
+      path: Sources/App/Info.plist
+      properties:
+        UILaunchStoryboardName: ""
+        UIUserInterfaceStyle: Automatic
+        # 浏览器必须能打开用户输入的 http:// 网址——iOS 的 ATS
+        # （App Transport Security）默认会拦掉所有明文 http 请求，
+        # 包括 URLSession 发的测速探针。v0.3.6 把测速探针改成
+        # plain HTTP 后全军覆没，就是因为没开这一项（本地 curl
+        # 测不出来：ATS 只管苹果自己的网络 API，curl 不受它管）。
+        # 这不是“关掉安全”，只是允许明文——浏览器本来就要能打开
+        # http 站点，Safari 也一样；我们的测速探针和浏览都优先走
+        # HTTPS，明文只是兜底。
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
+          NSAllowsLocalNetworking: true

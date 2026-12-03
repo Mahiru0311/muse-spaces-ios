@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDisplayName</key>
+    <string>Muse Spaces</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.ling.musespaces</string>
+    <key>CFBundleName</key>
+    <string>Muse Spaces</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.3.17</string>
+    <key>CFBundleVersion</key>
+    <string>17</string>
+    <key>LSRequiresIPhoneOS</key>
+    <true/>
+    <key>UILaunchStoryboardName</key>
+    <string></string>
+    <key>UIRequiredDeviceCapabilities</key>
+    <array><string>armv7</string></array>
+    <key>UISupportedInterfaceOrientations</key>
+    <array><string>UIInterfaceOrientationPortrait</string></array>
+    <!-- Camera is only for QR sync, added later. No permission is requested at launch. -->
+    <key>NSCameraUsageDescription</key>
+    <string>Scan a sync QR code to import a Space.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Find devices on your local network for encrypted sync.</string>
+</dict>
+</plist>

@@ -1,0 +1,34 @@
+--- a/common/tls/reality_client.go
++++ b/common/tls/reality_client.go
+@@ -156,9 +156,15 @@
+ 	hello.SessionId = make([]byte, 32)
+ 	copy(hello.Raw[39:], hello.SessionId)
+ 
+-	hello.SessionId[0] = 1
+-	hello.SessionId[1] = 8
+-	hello.SessionId[2] = 2
++	// Reality 客户端自报的版本号：sing-box 上游写死 1.8.2，
++	// 新版 Xray 服务器（minClientVer，默认 26.3.27）会把低于
++	// 下限的客户端当成普通访客转发到伪装站，握手直接失败。
++	// 报 Hiddify 同款 26.10.17（Tunl 的补丁用 26.3.27 取最小值；
++	// 26.10.17 更经得起服务器把下限设得更高）。
++	// 2026-12-03 真机：VLESS 全超时、ANYTLS 全通，就是这一关。
++	hello.SessionId[0] = 26
++	hello.SessionId[1] = 10
++	hello.SessionId[2] = 17
+ 	binary.BigEndian.PutUint32(hello.SessionId[4:], uint32(nowTime.Unix()))
+ 	copy(hello.SessionId[8:], e.shortID[:])
+ 	if debug.Enabled {
+@@ -174,6 +180,12 @@
+ 	}
+ 	ecdheKey := keyShareKeys.Ecdhe
+ 	if ecdheKey == nil {
++		// 指纹只发了混合 share（ML-KEM + X25519）时，普通 Ecdhe
++		// 是空的——用混合 share 里的那份 ECDHE 密钥兜底
++		//（Xray 自己的客户端就是这么做的，Tunl 的补丁同款）。
++		ecdheKey = keyShareKeys.MlkemEcdhe
++	}
++	if ecdheKey == nil {
+ 		return nil, E.New("nil ecdheKey")
+ 	}
+ 	authKey, err := ecdheKey.ECDH(publicKey)

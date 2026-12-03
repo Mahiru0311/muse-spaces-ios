@@ -1,0 +1,65 @@
+name: Build iOS IPA (unsigned)
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    name: iOS (Unsigned IPA)
+    # Intel, not arm64, on purpose. macOS arm64 capacity is constrained
+    # (Nov 2026: arm64 jobs queued with no runner, then cancelled after
+    # ~15 min with no steps and no log). macos-26-intel is a standard
+    # Intel runner (4-core, 14 GB, same $0.062/min) on a separate
+    # capacity pool, and it carries Xcode 26. iOS device builds are
+    # always arm64 — Xcode cross-compiles from an Intel host, so the
+    # IPA is identical. macos-15-intel would NOT work: it ships Xcode 16
+    # and has no iOS 26 SDK for Liquid Glass. macos-13 (Intel) is retired.
+    runs-on: macos-26-intel
+    timeout-minutes: 60
+    env:
+      IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select Xcode 26
+        run: |
+          ls /Applications/ | grep -i xcode || true
+          XCODE26=$(ls -d /Applications/Xcode_26*.app 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$XCODE26" ]; then sudo xcode-select -s "$XCODE26"; fi
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen || brew upgrade xcodegen
+      # v0.3 内核：sing-box libbox（Go）编成 XCFramework。
+      # Go 1.26（sing-box v1.14.7 的 go.mod 要求 1.26.11，
+      # setup-go 的 '1.26' 会装最新的 1.26.x）。
+      # XCFramework 按版本缓存：第一次编要几分钟，之后直接用缓存。
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.26'
+          cache: false
+      - name: Cache libbox XCFramework
+        uses: actions/cache@v4
+        with:
+          path: Libbox.xcframework
+          # 缓存 key 跟着 tags 走：tags 瘦身了（slim1），旧缓存是编全的胖包，
+          # key 不变就会直接复用胖包，等于没瘦。
+          # v0.3.11：打了 Reality 补丁（patches/reality-xray.patch），
+          # key 再升一位（slim2-reality1），强制重编带补丁的库——
+          # 不然缓存里还是没打补丁的旧包，VLESS 照样不通。
+          key: libbox-1.14.7-ios-arm64-slim2-reality1
+      - name: Build libbox XCFramework
+        run: bash scripts/build-libbox.sh
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build unsigned IPA
+        run: bash scripts/build-ios-ipa.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ios-unsigned-ipa
+          path: build/MuseSpaces-unsigned.ipa
+          if-no-files-found: error
